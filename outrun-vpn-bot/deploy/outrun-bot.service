@@ -1,0 +1,17 @@
+[Unit]
+Description=Outrun VPN & Support Telegram Bots
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/outrun-vpn-bot
+ExecStart=/opt/outrun-vpn-bot/venv/bin/python -m bot.main
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
