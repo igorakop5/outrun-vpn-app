@@ -1,16 +1,19 @@
 """
-3x-ui Panel API Client
+3x-ui Panel API Client (поддержка v2.x и v3.x)
 Документация: https://github.com/MHSanaei/3x-ui
 
-Используется для:
- - Создания VLESS-клиентов на inbound (TCP Reality / xHTTP Reality)
- - Удаления/отключения клиентов при истечении подписки
+Поддерживает:
+ - Авторизацию через API Token (Authorization: Bearer <token>) — рекомендуется для 3x-ui v3.x
+ - Fallback-авторизацию через логин/пароль (с получением CSRF-куки)
+ - Создание VLESS-клиентов (TCP Reality / XHTTP Reality)
+ - Удаление/отключение клиентов при истечении подписки
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Optional
 from urllib.parse import quote, urlparse
 
@@ -23,53 +26,98 @@ class XUIClient:
     def __init__(
         self,
         base_url: str,
-        username: str,
-        password: str,
+        username: str = "",
+        password: str = "",
+        api_token: str = "",
         public_host: str = "",
         mock_mode: bool = False,
     ):
         self.base_url = base_url.rstrip("/")
         self.username = username
         self.password = password
-        # Если public_host не указан явно, берём хост из base_url (например, 185.228.72.92)
+        self.api_token = api_token.strip()
         self.public_host = public_host.strip() or (urlparse(self.base_url).hostname or "YOUR_SERVER_IP")
         self.mock_mode = mock_mode
         self._cookies: dict[str, str] = {}
+        self._csrf_token: str = ""
+
+    def _base_headers(self) -> dict[str, str]:
+        parsed = urlparse(self.base_url)
+        origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else self.base_url
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36",
+            "Accept": "application/json, text/plain, */*",
+            "Origin": origin,
+            "Referer": f"{self.base_url}/",
+        }
+        if self.api_token:
+            headers["Authorization"] = f"Bearer {self.api_token}"
+        if self._csrf_token:
+            headers["X-CSRF-Token"] = self._csrf_token
+        return headers
 
     async def _login(self) -> None:
-        """Авторизуемся в 3x-ui и получаем cookie сессии."""
-        async with httpx.AsyncClient(verify=False, timeout=15.0) as client:
+        """Авторизуемся в 3x-ui: сначала запрашиваем страницу входа (для CSRF), затем POST /login."""
+        if self.api_token:
+            return
+
+        async with httpx.AsyncClient(verify=False, timeout=15.0, follow_redirects=True) as client:
+            # 1. Инициализируем сессию и получаем CSRF cookie/токен (для 3x-ui v3.x)
+            try:
+                init_resp = await client.get(f"{self.base_url}/", headers=self._base_headers())
+                self._cookies.update(dict(init_resp.cookies))
+                for k, v in init_resp.cookies.items():
+                    if "csrf" in k.lower():
+                        self._csrf_token = v
+                if not self._csrf_token:
+                    m = re.search(r'csrf[_-]?token["\']?\s*[:=]\s*["\']([^"\']+)', init_resp.text, re.I)
+                    if m:
+                        self._csrf_token = m.group(1)
+            except Exception as e:
+                logger.debug(f"Initial GET failed (non-fatal): {e}")
+
+            # 2. Отправляем логин
             resp = await client.post(
                 f"{self.base_url}/login",
                 data={"username": self.username, "password": self.password},
+                headers=self._base_headers(),
+                cookies=self._cookies,
             )
             resp.raise_for_status()
             data = resp.json()
             if not data.get("success"):
                 raise RuntimeError(f"3x-ui login failed: {data}")
-            self._cookies = dict(resp.cookies)
+            self._cookies.update(dict(resp.cookies))
             logger.info("3x-ui login successful.")
 
     async def _request(self, method: str, path: str, **kwargs) -> dict:
-        """Выполняет запрос с авторизацией, при необходимости логинится заново."""
-        if not self._cookies:
+        """Выполняет запрос к 3x-ui API с Bearer Token или сессионными cookies."""
+        if not self.api_token and not self._cookies:
             await self._login()
 
-        async with httpx.AsyncClient(verify=False, timeout=15.0) as client:
+        headers = self._base_headers()
+        if "headers" in kwargs:
+            headers.update(kwargs.pop("headers"))
+
+        async with httpx.AsyncClient(verify=False, timeout=15.0, follow_redirects=True) as client:
             resp = await client.request(
                 method,
                 f"{self.base_url}{path}",
-                cookies=self._cookies,
+                headers=headers,
+                cookies=None if self.api_token else self._cookies,
                 **kwargs,
             )
 
-        if resp.status_code in (401, 403):
+        if resp.status_code in (401, 403) and not self.api_token:
             self._cookies = {}
+            self._csrf_token = ""
             await self._login()
-            async with httpx.AsyncClient(verify=False, timeout=15.0) as client:
+            headers = self._base_headers()
+            async with httpx.AsyncClient(verify=False, timeout=15.0, follow_redirects=True) as client:
                 resp = await client.request(
                     method,
                     f"{self.base_url}{path}",
+                    headers=headers,
                     cookies=self._cookies,
                     **kwargs,
                 )
@@ -110,7 +158,6 @@ class XUIClient:
         network = stream.get("network", "tcp")
         security = stream.get("security", "none")
 
-        # xtls-rprx-vision работает только для tcp + reality/tls (для xhttp flow должен быть пустым)
         flow = "xtls-rprx-vision" if (network == "tcp" and security in ("reality", "tls")) else ""
 
         settings_json = json.dumps(
@@ -149,9 +196,7 @@ class XUIClient:
         email: str,
         flow: str = "",
     ) -> str:
-        """
-        Строит VLESS-ссылку из данных inbound 3x-ui.
-        """
+        """Строит VLESS-ссылку из данных inbound 3x-ui."""
         listen_ip = inbound.get("listen") or inbound.get("listenIp") or ""
         host = self.public_host if listen_ip in ("", "0.0.0.0", "::") else listen_ip
         port = inbound.get("port", 443)
@@ -215,7 +260,7 @@ class XUIClient:
         return f"vless://{client_uuid}@{host}:{port}?{query}#{quote(remark)}"
 
     async def delete_client(self, inbound_id: int, client_uuid: str) -> bool:
-        """Удаляет клиента из inbound (при истечении подписки)."""
+        """Удаляет клиента из inbound."""
         if self.mock_mode:
             logger.info(f"[MOCK] Deleted client {client_uuid} from inbound {inbound_id}")
             return True
