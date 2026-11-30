@@ -193,6 +193,30 @@ class XUIClient:
         if not result.get("success"):
             raise RuntimeError(f"Failed to add client: {result.get('msg') or result}")
 
+        # Перезагружаем Xray, чтобы новый ключ заработал мгновенно (занимает ~30ms)
+        try:
+            await self._request_raw("POST", "/panel/api/server/restartXrayService")
+        except Exception as e:
+            logger.debug(f"Xray restart skipped: {e}")
+
+        # Пробуем получить готовую ссылку напрямую из 3x-ui v3.x (с encryption=none, extra и т.д.)
+        try:
+            links_resp = await self._request_raw("GET", f"/panel/api/clients/links/{quote(email, safe='')}")
+            if links_resp.status_code == 200:
+                links_data = links_resp.json()
+                links_list = links_data.get("obj") or []
+                if links_data.get("success") and isinstance(links_list, list) and links_list:
+                    raw_link = links_list[0]
+                    # Если панель привязана к localhost/127.0.0.1, подставляем публичный IP/домен
+                    raw_link = re.sub(
+                        r"@(?:localhost|127\.0\.0\.1|0\.0\.0\.0):",
+                        f"@{self.public_host}:",
+                        raw_link,
+                    )
+                    return raw_link
+        except Exception as e:
+            logger.debug(f"Fallback to local VLESS builder: {e}")
+
         return self._build_vless_link(inbound, client_uuid, email, flow=flow)
 
     def _build_vless_link(
@@ -214,7 +238,7 @@ class XUIClient:
         network = stream.get("network", "tcp")
         security = stream.get("security", "none")
 
-        params = [f"type={network}", f"security={security}"]
+        params = ["encryption=none", f"type={network}", f"security={security}"]
 
         if security == "reality":
             reality = stream.get("realitySettings", {})
