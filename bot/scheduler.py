@@ -42,7 +42,7 @@ async def notify_expiring(bot: Bot, db: Database):
             logger.warning(f"Can't notify {sub.tg_id}: {e}")
 
 
-async def run_scheduler(bot: Bot, db: Database, xui):
+async def run_scheduler(bot: Bot, db: Database, xui, inbound_id: int = 1):
     """Основной цикл планировщика — запускается каждый час."""
     while True:
         await asyncio.sleep(3600)
@@ -51,7 +51,7 @@ async def run_scheduler(bot: Bot, db: Database, xui):
             expired = await db.deactivate_expired()
             for sub in expired:
                 try:
-                    await xui.delete_client(1, sub.client_uuid)
+                    await xui.delete_client(inbound_id, sub.client_uuid)
                     logger.info(f"Deleted expired client {sub.client_uuid}")
                 except Exception as e:
                     logger.error(f"Failed to delete client {sub.client_uuid}: {e}")

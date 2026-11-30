@@ -53,6 +53,7 @@ XUI_URL = os.getenv("XUI_URL", "http://localhost:54321")
 XUI_USERNAME = os.getenv("XUI_USERNAME", "admin")
 XUI_PASSWORD = os.getenv("XUI_PASSWORD", "admin")
 XUI_INBOUND_ID = int(os.getenv("XUI_INBOUND_ID", "1"))
+XUI_PUBLIC_HOST = os.getenv("XUI_PUBLIC_HOST", "")
 MOCK_MODE = os.getenv("MOCK_MODE", "false").lower() in ("true", "1", "yes")
 DOWNLOAD_URL_MAC = os.getenv(
     "DOWNLOAD_URL_MAC",
@@ -708,6 +709,7 @@ async def main():
         base_url=XUI_URL,
         username=XUI_USERNAME,
         password=XUI_PASSWORD,
+        public_host=XUI_PUBLIC_HOST,
         mock_mode=MOCK_MODE,
     )
 
@@ -718,7 +720,7 @@ async def main():
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(router)
 
-    asyncio.create_task(run_scheduler(bot, db, xui))
+    asyncio.create_task(run_scheduler(bot, db, xui, inbound_id=XUI_INBOUND_ID))
 
     logger.info("Starting Outrun VPN Bot (Multilang + Trial + Promo + Referrals)...")
     tasks = [dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())]
