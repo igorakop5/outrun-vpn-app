@@ -1,11 +1,10 @@
 """
-3x-ui Panel API Client (поддержка v2.x и v3.x)
+3x-ui Panel API Client (совместимость с 3x-ui v3.x и v2.x)
 Документация: https://github.com/MHSanaei/3x-ui
 
 Поддерживает:
- - Авторизацию через API Token (Authorization: Bearer <token>) — рекомендуется для 3x-ui v3.x
- - Fallback-авторизацию через логин/пароль (с получением CSRF-куки)
- - Создание VLESS-клиентов (TCP Reality / XHTTP Reality)
+ - Авторизацию через API Token (Authorization: Bearer <token>) и через логин/пароль
+ - Создание VLESS-клиентов (/panel/api/clients/add в v3.x и /panel/api/inbounds/addClient в v2.x)
  - Удаление/отключение клиентов при истечении подписки
 """
 
@@ -57,12 +56,11 @@ class XUIClient:
         return headers
 
     async def _login(self) -> None:
-        """Авторизуемся в 3x-ui: сначала запрашиваем страницу входа (для CSRF), затем POST /login."""
+        """Авторизуемся в 3x-ui (если не задан Bearer API Token)."""
         if self.api_token:
             return
 
         async with httpx.AsyncClient(verify=False, timeout=15.0, follow_redirects=True) as client:
-            # 1. Инициализируем сессию и получаем CSRF cookie/токен (для 3x-ui v3.x)
             try:
                 init_resp = await client.get(f"{self.base_url}/", headers=self._base_headers())
                 self._cookies.update(dict(init_resp.cookies))
@@ -76,7 +74,6 @@ class XUIClient:
             except Exception as e:
                 logger.debug(f"Initial GET failed (non-fatal): {e}")
 
-            # 2. Отправляем логин
             resp = await client.post(
                 f"{self.base_url}/login",
                 data={"username": self.username, "password": self.password},
@@ -90,8 +87,7 @@ class XUIClient:
             self._cookies.update(dict(resp.cookies))
             logger.info("3x-ui login successful.")
 
-    async def _request(self, method: str, path: str, **kwargs) -> dict:
-        """Выполняет запрос к 3x-ui API с Bearer Token или сессионными cookies."""
+    async def _request_raw(self, method: str, path: str, **kwargs) -> httpx.Response:
         if not self.api_token and not self._cookies:
             await self._login()
 
@@ -121,7 +117,10 @@ class XUIClient:
                     cookies=self._cookies,
                     **kwargs,
                 )
+        return resp
 
+    async def _request(self, method: str, path: str, **kwargs) -> dict:
+        resp = await self._request_raw(method, path, **kwargs)
         resp.raise_for_status()
         return resp.json()
 
@@ -141,7 +140,7 @@ class XUIClient:
         total_gb: int = 0,
     ) -> str:
         """
-        Добавляет клиента в inbound 3x-ui и возвращает готовую VLESS-ссылку.
+        Добавляет клиента в inbound 3x-ui (v3.x / v2.x) и возвращает готовую VLESS-ссылку.
         """
         if self.mock_mode:
             logger.info(f"[MOCK] Added client {client_uuid} ({email}) to inbound {inbound_id}")
@@ -159,33 +158,40 @@ class XUIClient:
         security = stream.get("security", "none")
 
         flow = "xtls-rprx-vision" if (network == "tcp" and security in ("reality", "tls")) else ""
+        sub_id = client_uuid.replace("-", "")[:16]
 
-        settings_json = json.dumps(
-            {
-                "clients": [
-                    {
-                        "id": client_uuid,
-                        "alterId": 0,
-                        "email": email,
-                        "limitIp": 0,
-                        "totalGB": total_gb * 1024 * 1024 * 1024,
-                        "expiryTime": expire_time_ms,
-                        "enable": True,
-                        "tgId": "",
-                        "subId": client_uuid.replace("-", "")[:16],
-                        "flow": flow,
-                    }
-                ]
-            }
-        )
-
-        payload = {
-            "id": inbound_id,
-            "settings": settings_json,
+        client_obj = {
+            "id": client_uuid,
+            "email": email,
+            "limitIp": 0,
+            "totalGB": total_gb * 1024 * 1024 * 1024,
+            "expiryTime": expire_time_ms,
+            "enable": True,
+            "tgId": 0,
+            "subId": sub_id,
+            "flow": flow,
         }
-        result = await self._request("POST", "/panel/api/inbounds/addClient", json=payload)
+
+        # Пробуем новый API 3x-ui v3.x: POST /panel/api/clients/add
+        v3_payload = {
+            "inboundIds": [inbound_id],
+            "client": client_obj,
+        }
+        resp = await self._request_raw("POST", "/panel/api/clients/add", json=v3_payload)
+
+        if resp.status_code == 404:
+            # Fallback для старых версий 3x-ui v2.x
+            v2_payload = {
+                "id": inbound_id,
+                "settings": json.dumps({"clients": [client_obj]}),
+            }
+            result = await self._request("POST", "/panel/api/inbounds/addClient", json=v2_payload)
+        else:
+            resp.raise_for_status()
+            result = resp.json()
+
         if not result.get("success"):
-            raise RuntimeError(f"Failed to add client: {result.get('msg')}")
+            raise RuntimeError(f"Failed to add client: {result.get('msg') or result}")
 
         return self._build_vless_link(inbound, client_uuid, email, flow=flow)
 
@@ -259,11 +265,32 @@ class XUIClient:
         query = "&".join(params)
         return f"vless://{client_uuid}@{host}:{port}?{query}#{quote(remark)}"
 
+    async def _find_email_by_uuid(self, inbound_id: int, client_uuid: str) -> Optional[str]:
+        """Ищет email клиента по UUID внутри настроек inbound."""
+        try:
+            inbound = await self.get_inbound(inbound_id)
+            settings_raw = inbound.get("settings", "{}")
+            settings = json.loads(settings_raw) if isinstance(settings_raw, str) else settings_raw
+            for cl in settings.get("clients", []):
+                if cl.get("id") == client_uuid:
+                    return cl.get("email")
+        except Exception:
+            pass
+        return None
+
     async def delete_client(self, inbound_id: int, client_uuid: str) -> bool:
-        """Удаляет клиента из inbound."""
+        """Удаляет клиента из inbound (поддерживает 3x-ui v3.x и v2.x)."""
         if self.mock_mode:
             logger.info(f"[MOCK] Deleted client {client_uuid} from inbound {inbound_id}")
             return True
+
+        email = await self._find_email_by_uuid(inbound_id, client_uuid)
+        if email:
+            resp = await self._request_raw("POST", f"/panel/api/clients/del/{quote(email, safe='')}")
+            if resp.status_code != 404:
+                resp.raise_for_status()
+                return resp.json().get("success", False)
+
         result = await self._request(
             "POST",
             f"/panel/api/inbounds/{inbound_id}/delClient/{client_uuid}",
@@ -275,22 +302,10 @@ class XUIClient:
         if self.mock_mode:
             logger.info(f"[MOCK] Disabled client {client_uuid}")
             return True
-        settings_json = json.dumps(
-            {
-                "clients": [
-                    {
-                        "id": client_uuid,
-                        "enable": False,
-                    }
-                ]
-            }
-        )
+        settings_json = json.dumps({"clients": [{"id": client_uuid, "enable": False}]})
         result = await self._request(
             "POST",
             f"/panel/api/inbounds/updateClient/{client_uuid}",
-            json={
-                "id": inbound_id,
-                "settings": settings_json,
-            },
+            json={"id": inbound_id, "settings": settings_json},
         )
         return result.get("success", False)
