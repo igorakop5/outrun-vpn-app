@@ -30,6 +30,7 @@ from aiogram.types import (
 )
 from dotenv import load_dotenv
 
+from api.singbox_client import SingBoxClient
 from api.xui_client import XUIClient
 from bot.i18n import LANGUAGES, detect_lang, t
 from bot.scheduler import run_scheduler
@@ -55,6 +56,13 @@ XUI_PASSWORD = os.getenv("XUI_PASSWORD", "admin")
 XUI_API_TOKEN = os.getenv("XUI_API_TOKEN", "")
 XUI_INBOUND_ID = int(os.getenv("XUI_INBOUND_ID", "1"))
 XUI_PUBLIC_HOST = os.getenv("XUI_PUBLIC_HOST", "")
+VPN_BACKEND = os.getenv("VPN_BACKEND", "").strip().lower()
+SINGBOX_CONFIG_PATH = os.getenv("SINGBOX_CONFIG_PATH", "/etc/sing-box/config.json")
+SINGBOX_BIN = os.getenv("SINGBOX_BIN", "/usr/local/bin/sing-box")
+SINGBOX_SERVICE = os.getenv("SINGBOX_SERVICE", "sing-box")
+SINGBOX_PUBLIC_KEY = os.getenv("SINGBOX_PUBLIC_KEY", "")
+SINGBOX_INBOUND_TAG = os.getenv("SINGBOX_INBOUND_TAG", "vless-in")
+SINGBOX_FINGERPRINT = os.getenv("SINGBOX_FINGERPRINT", "chrome")
 MOCK_MODE = os.getenv("MOCK_MODE", "false").lower() in ("true", "1", "yes")
 DOWNLOAD_URL_MAC = os.getenv(
     "DOWNLOAD_URL_MAC",
@@ -167,7 +175,7 @@ def languages_kb(current_lang: str) -> InlineKeyboardMarkup:
 # ──────────────────────────────────────────────────────────────────────────────
 router = Router()
 db: Database
-xui: XUIClient
+xui: SingBoxClient | XUIClient
 active_invoices: dict[int, int] = {}
 
 
@@ -711,14 +719,29 @@ async def main():
     db = Database(DATABASE_URL)
     await db.init()
 
-    xui = XUIClient(
-        base_url=XUI_URL,
-        username=XUI_USERNAME,
-        password=XUI_PASSWORD,
-        api_token=XUI_API_TOKEN,
-        public_host=XUI_PUBLIC_HOST,
-        mock_mode=MOCK_MODE,
-    )
+    use_singbox = VPN_BACKEND == "singbox" or (not VPN_BACKEND and bool(SINGBOX_PUBLIC_KEY))
+    if use_singbox:
+        xui = SingBoxClient(
+            config_path=SINGBOX_CONFIG_PATH,
+            singbox_bin=SINGBOX_BIN,
+            service_name=SINGBOX_SERVICE,
+            public_host=XUI_PUBLIC_HOST,
+            public_key=SINGBOX_PUBLIC_KEY,
+            inbound_tag=SINGBOX_INBOUND_TAG,
+            fingerprint=SINGBOX_FINGERPRINT,
+            mock_mode=MOCK_MODE,
+        )
+        logger.info(f"VPN backend: sing-box ({SINGBOX_CONFIG_PATH})")
+    else:
+        xui = XUIClient(
+            base_url=XUI_URL,
+            username=XUI_USERNAME,
+            password=XUI_PASSWORD,
+            api_token=XUI_API_TOKEN,
+            public_host=XUI_PUBLIC_HOST,
+            mock_mode=MOCK_MODE,
+        )
+        logger.info(f"VPN backend: 3x-ui ({XUI_URL})")
 
     if MOCK_MODE:
         logger.warning("⚠️ MOCK_MODE is ENABLED! VLESS keys will be simulated for testing.")
