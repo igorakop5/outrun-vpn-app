@@ -37,27 +37,6 @@ jobs:
           name: OutrunVPN-Android
           path: dist/android/*.apk
 
-  build-macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.7'
-          channel: 'stable'
-          cache: true
-      - run: flutter pub get
-      - run: flutter build macos --release
-      - name: Compress macOS App
-        run: |
-          cd build/macos/Build/Products/Release
-          zip -r OutrunVPN-macOS.zip outrun_vpn.app
-      - name: Upload macOS App
-        uses: actions/upload-artifact@v4
-        with:
-          name: OutrunVPN-macOS
-          path: build/macos/Build/Products/Release/OutrunVPN-macOS.zip
-
   build-windows:
     runs-on: windows-latest
     steps:
@@ -85,14 +64,37 @@ jobs:
             dist/windows/OutrunVPN-Windows-Setup.exe
             dist/windows/OutrunVPN-Windows-Portable.zip
 
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: 'stable'
+          cache: true
+      - run: flutter pub get
+      - run: flutter build macos --release
+      - name: Compress macOS App
+        run: |
+          cd build/macos/Build/Products/Release
+          zip -r OutrunVPN-macOS.zip outrun_vpn.app
+      - name: Upload macOS App
+        uses: actions/upload-artifact@v4
+        with:
+          name: OutrunVPN-macOS
+          path: build/macos/Build/Products/Release/OutrunVPN-macOS.zip
+
   release:
-    needs: [build-android, build-macos, build-windows]
+    needs: [build-android, build-windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-      - name: Create GitHub Release
+        with:
+          pattern: OutrunVPN-*
+      - name: Create GitHub Release (Android & Windows)
         uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -100,6 +102,23 @@ jobs:
             OutrunVPN-Android/OutrunVPN-Android-arm64-v8a.apk
             OutrunVPN-Windows/OutrunVPN-Windows-Setup.exe
             OutrunVPN-Windows/OutrunVPN-Windows-Portable.zip
+          draft: false
+          prerelease: false
+
+  release-macos:
+    needs: [release, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: OutrunVPN-macOS
+          path: OutrunVPN-macOS
+      - name: Attach macOS App to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
             OutrunVPN-macOS/OutrunVPN-macOS.zip
           draft: false
           prerelease: false
