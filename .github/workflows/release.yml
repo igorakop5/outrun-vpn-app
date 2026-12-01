@@ -25,11 +25,17 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter build apk --release
+      - run: flutter build apk --release --split-per-abi
+      - name: Prepare Android Distributives
+        run: |
+          mkdir -p dist/android
+          cp build/app/outputs/flutter-apk/app-release.apk dist/android/OutrunVPN-Android-Universal.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/android/OutrunVPN-Android-arm64-v8a.apk
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
           name: OutrunVPN-Android
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: dist/android/*.apk
 
   build-macos:
     runs-on: macos-latest
@@ -61,17 +67,23 @@ jobs:
           flutter-version: '3.47.7'
           channel: 'stable'
           cache: true
-      - run: flutter pub get
-      - run: flutter build windows --release
-      - name: Compress Windows Build
+      - name: Ensure Inno Setup is installed
         shell: pwsh
         run: |
-          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath OutrunVPN-Windows.zip
-      - name: Upload Windows App
+          if (!(Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") -and !(Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y
+          }
+      - name: Build Windows Release, Bundle Xray & Create Installer
+        shell: pwsh
+        run: |
+          .\windows\build_windows_dist.ps1
+      - name: Upload Windows Distributives
         uses: actions/upload-artifact@v4
         with:
           name: OutrunVPN-Windows
-          path: OutrunVPN-Windows.zip
+          path: |
+            dist/windows/OutrunVPN-Windows-Setup.exe
+            dist/windows/OutrunVPN-Windows-Portable.zip
 
   release:
     needs: [build-android, build-macos, build-windows]
@@ -84,8 +96,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            OutrunVPN-Android/app-release.apk
+            OutrunVPN-Android/OutrunVPN-Android-Universal.apk
+            OutrunVPN-Android/OutrunVPN-Android-arm64-v8a.apk
+            OutrunVPN-Windows/OutrunVPN-Windows-Setup.exe
+            OutrunVPN-Windows/OutrunVPN-Windows-Portable.zip
             OutrunVPN-macOS/OutrunVPN-macOS.zip
-            OutrunVPN-Windows/OutrunVPN-Windows.zip
           draft: false
           prerelease: false

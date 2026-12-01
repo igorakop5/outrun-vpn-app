@@ -33,6 +33,11 @@ class SystemProxyManager {
           await Process.run('osascript', ['-e', 'do shell script "$cmd" with administrator privileges']);
         }
       }
+    } else if (Platform.isWindows) {
+      const regKey = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
+      await Process.run('reg', ['add', regKey, '/v', 'ProxyServer', '/t', 'REG_SZ', '/d', '$host:$hPort', '/f']);
+      await Process.run('reg', ['add', regKey, '/v', 'ProxyOverride', '/t', 'REG_SZ', '/d', 'localhost;127.*;10.*;192.168.*;<local>', '/f']);
+      await Process.run('reg', ['add', regKey, '/v', 'ProxyEnable', '/t', 'REG_DWORD', '/d', '1', '/f']);
     }
   }
 
@@ -51,6 +56,9 @@ class SystemProxyManager {
           await Process.run('osascript', ['-e', 'do shell script "$cmd" with administrator privileges']);
         }
       }
+    } else if (Platform.isWindows) {
+      const regKey = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
+      await Process.run('reg', ['add', regKey, '/v', 'ProxyEnable', '/t', 'REG_DWORD', '/d', '0', '/f']);
     }
   }
 

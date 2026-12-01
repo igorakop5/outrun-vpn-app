@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.outrunvpn" "\0"
-            VALUE "FileDescription", "outrun_vpn" "\0"
+            VALUE "CompanyName", "OutrunVPN" "\0"
+            VALUE "FileDescription", "Outrun VPN Client" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "outrun_vpn" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.outrunvpn. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 OutrunVPN. All rights reserved." "\0"
             VALUE "OriginalFilename", "outrun_vpn.exe" "\0"
-            VALUE "ProductName", "outrun_vpn" "\0"
+            VALUE "ProductName", "Outrun VPN" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

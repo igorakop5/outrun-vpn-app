@@ -184,6 +184,34 @@ class VpnService {
   }
 
   static Future<String?> _findBinary(String binaryName) async {
+    if (Platform.isWindows) {
+      final exeName = '$binaryName.exe';
+      final appDir = File(Platform.resolvedExecutable).parent.path;
+      final winCandidates = [
+        '$appDir\\$exeName',
+        '$appDir\\bin\\$exeName',
+        '$appDir\\data\\flutter_assets\\assets\\bin\\$exeName',
+        'assets\\bin\\$exeName',
+        exeName,
+      ];
+
+      for (final path in winCandidates) {
+        if (File(path).existsSync()) {
+          return path;
+        }
+      }
+
+      try {
+        final res = await Process.run('where', [exeName]);
+        final out = res.stdout.toString().split('\n').first.trim();
+        if (out.isNotEmpty && File(out).existsSync()) {
+          return out;
+        }
+      } catch (_) {}
+
+      return null;
+    }
+
     final candidates = [
       '/opt/homebrew/bin/$binaryName',
       '/opt/homebrew/opt/$binaryName/bin/$binaryName',
