@@ -156,7 +156,7 @@ class VpnService {
         await SystemProxyManager.enable(
           host: '127.0.0.1',
           port: 2080,
-          httpPort: 2081,
+          httpPort: useXray ? XrayConfigGenerator.httpPort : SingboxConfigGenerator.localPort,
         );
       }
 

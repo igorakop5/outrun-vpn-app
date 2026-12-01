@@ -70,7 +70,12 @@ class SystemProxyManager {
       for (final line in lines) {
         final l = line.trim();
         if (l.isEmpty || l.startsWith('*') || l.contains('denotes')) continue;
-        if (l == 'Wi-Fi' || l.toLowerCase().contains('ethernet') || l.toLowerCase().contains('lan')) {
+        final lower = l.toLowerCase();
+        if (l == 'Wi-Fi' ||
+            lower.contains('ethernet') ||
+            lower.contains('lan') ||
+            lower.contains('iphone usb') ||
+            lower.contains('usb')) {
           list.add(l);
         }
       }
