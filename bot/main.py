@@ -64,9 +64,23 @@ SINGBOX_PUBLIC_KEY = os.getenv("SINGBOX_PUBLIC_KEY", "")
 SINGBOX_INBOUND_TAG = os.getenv("SINGBOX_INBOUND_TAG", "vless-in")
 SINGBOX_FINGERPRINT = os.getenv("SINGBOX_FINGERPRINT", "chrome")
 MOCK_MODE = os.getenv("MOCK_MODE", "false").lower() in ("true", "1", "yes")
-DOWNLOAD_URL_MAC = os.getenv(
-    "DOWNLOAD_URL_MAC",
-    "https://github.com/igorakop5/outrun-vpn-app/releases/latest",
+RELEASES_LATEST_URL = "https://github.com/igorakop5/outrun-vpn-app/releases/latest"
+DOWNLOAD_URL = (
+    os.getenv("DOWNLOAD_URL")
+    or os.getenv("DOWNLOAD_URL_MAC")
+    or RELEASES_LATEST_URL
+).rstrip("/")
+DOWNLOAD_URL_ANDROID = os.getenv(
+    "DOWNLOAD_URL_ANDROID",
+    f"{RELEASES_LATEST_URL}/download/OutrunVPN-Android-Universal.apk",
+)
+DOWNLOAD_URL_WINDOWS = os.getenv(
+    "DOWNLOAD_URL_WINDOWS",
+    f"{RELEASES_LATEST_URL}/download/OutrunVPN-Windows-Setup.exe",
+)
+DOWNLOAD_URL_MACOS = os.getenv(
+    "DOWNLOAD_URL_MACOS",
+    f"{RELEASES_LATEST_URL}/download/OutrunVPN-macOS.zip",
 )
 SUPPORT_BOT_TOKEN = os.getenv("SUPPORT_BOT_TOKEN", "")
 SUPPORT_BOT_USERNAME = os.getenv("SUPPORT_BOT_USERNAME", "OutrunSupport_BOT").lstrip("@")
@@ -108,7 +122,7 @@ def main_menu_kb(lang: str, show_trial: bool = True) -> InlineKeyboardMarkup:
     rows.extend([
         [
             InlineKeyboardButton(text=t(lang, "btn_mykeys"), callback_data="mykeys"),
-            InlineKeyboardButton(text=t(lang, "btn_download"), url=DOWNLOAD_URL_MAC),
+            InlineKeyboardButton(text=t(lang, "btn_download"), callback_data="download"),
         ],
         [
             InlineKeyboardButton(text=t(lang, "btn_promo"), callback_data="promo"),
@@ -143,10 +157,24 @@ def plans_kb(lang: str, discount: int = 0) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def platform_download_rows(lang: str) -> list[list[InlineKeyboardButton]]:
+    """Кнопки скачивания клиентов OutrunVPN для Android, Windows и macOS."""
+    return [
+        [
+            InlineKeyboardButton(text="🤖 Android (.apk)", url=DOWNLOAD_URL_ANDROID),
+            InlineKeyboardButton(text="🪟 Windows (.exe)", url=DOWNLOAD_URL_WINDOWS),
+        ],
+        [
+            InlineKeyboardButton(text="🍏 macOS (.zip)", url=DOWNLOAD_URL_MACOS),
+            InlineKeyboardButton(text=t(lang, "btn_all_releases"), url=DOWNLOAD_URL),
+        ],
+    ]
+
+
 def download_kb(lang: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=t(lang, "btn_download_mac"), url=DOWNLOAD_URL_MAC)],
+            *platform_download_rows(lang),
             [
                 InlineKeyboardButton(text=t(lang, "btn_instruction"), callback_data="instruction"),
                 InlineKeyboardButton(text=t(lang, "btn_main_menu"), callback_data="back_main"),
@@ -514,7 +542,7 @@ async def cb_mykeys(call: CallbackQuery, bot: Bot):
 
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=t(lang, "btn_download"), url=DOWNLOAD_URL_MAC)],
+            [InlineKeyboardButton(text=t(lang, "btn_download"), callback_data="download")],
             [InlineKeyboardButton(text=t(lang, "btn_back"), callback_data="back_main")],
         ]
     )
@@ -616,6 +644,22 @@ async def cb_referral(call: CallbackQuery, bot: Bot):
     await call.answer()
 
 
+# ── Скачивание клиентов ──────────────────────────────────────────────────────
+@router.callback_query(F.data == "download")
+async def cb_download(call: CallbackQuery, bot: Bot):
+    await cleanup_invoice(bot, call.from_user.id)
+    user, _, _ = await get_or_sync_user(call.from_user)
+    lang = user.lang
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            *platform_download_rows(lang),
+            [InlineKeyboardButton(text=t(lang, "btn_back"), callback_data="back_main")],
+        ]
+    )
+    await edit_menu_message(call, bot, t(lang, "download_screen"), kb)
+    await call.answer()
+
+
 # ── Инструкция ───────────────────────────────────────────────────────────────
 @router.callback_query(F.data == "instruction")
 async def cb_instruction(call: CallbackQuery, bot: Bot):
@@ -624,7 +668,7 @@ async def cb_instruction(call: CallbackQuery, bot: Bot):
     lang = user.lang
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=t(lang, "btn_download_mac"), url=DOWNLOAD_URL_MAC)],
+            *platform_download_rows(lang),
             [InlineKeyboardButton(text=t(lang, "btn_back"), callback_data="back_main")],
         ]
     )

@@ -92,9 +92,11 @@ def create_support_router(admin_ids: List[int]) -> Router:
             "download": (
                 "📱 <b>Скачивание приложения OutrunVPN:</b>\n"
                 "━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-                "• Сейчас доступна сборка для <b>macOS</b> на GitHub Releases:\n"
-                "https://github.com/igorakop5/outrun-vpn-app/releases/latest\n\n"
-                "• Версии для <b>Windows, Android и Linux</b> скоро появятся."
+                "Актуальные дистрибутивы доступны на GitHub Releases:\n"
+                "• <b>Android</b> — <code>.apk</code> (Universal и arm64-v8a)\n"
+                "• <b>Windows</b> — <code>Setup.exe</code> и <code>Portable.zip</code>\n"
+                "• <b>macOS</b> — <code>.zip</code>\n\n"
+                "🔗 https://github.com/igorakop5/outrun-vpn-app/releases/latest"
             ),
             "operator": (
                 "👨‍💻 <b>Связь с оператором:</b>\n"
