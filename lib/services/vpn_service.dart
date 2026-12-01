@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import '../models/vpn_profile.dart';
 import '../models/vpn_state.dart';
@@ -9,6 +10,7 @@ import 'system_proxy_manager.dart';
 import 'xray_config_generator.dart';
 
 class VpnService {
+  static const _androidVpnChannel = MethodChannel('com.outrunvpn/vpn');
   static final VpnService _instance = VpnService._internal();
   factory VpnService() => _instance;
   VpnService._internal();
@@ -144,12 +146,19 @@ class VpnService {
         throw Exception('Локальный прокси порт 2080 не отвечает.');
       }
 
-      // Enable system proxy on macOS
-      await SystemProxyManager.enable(
-        host: '127.0.0.1',
-        port: 2080,
-        httpPort: 2081,
-      );
+      // Enable system proxy (macOS/Windows) or native TUN VpnService (Android)
+      if (Platform.isAndroid) {
+        final granted = await _androidVpnChannel.invokeMethod<bool>('startVpn') ?? false;
+        if (!granted) {
+          throw Exception('Не выдано разрешение Android на создание VPN-подключения.');
+        }
+      } else {
+        await SystemProxyManager.enable(
+          host: '127.0.0.1',
+          port: 2080,
+          httpPort: 2081,
+        );
+      }
 
       _connectedAt = DateTime.now();
       _setState(VpnState.connected);
@@ -167,7 +176,11 @@ class VpnService {
     _stopStatsTicker();
 
     try {
-      await SystemProxyManager.disable();
+      if (Platform.isAndroid) {
+        await _androidVpnChannel.invokeMethod('stopVpn');
+      } else {
+        await SystemProxyManager.disable();
+      }
     } catch (_) {}
 
     if (_coreProcess != null) {
@@ -184,6 +197,19 @@ class VpnService {
   }
 
   static Future<String?> _findBinary(String binaryName) async {
+    if (Platform.isAndroid) {
+      try {
+        final nativeLibDir = await _androidVpnChannel.invokeMethod<String>('getNativeLibDir');
+        if (nativeLibDir != null && nativeLibDir.isNotEmpty) {
+          final soPath = '$nativeLibDir/lib$binaryName.so';
+          if (File(soPath).existsSync()) {
+            return soPath;
+          }
+        }
+      } catch (_) {}
+      return null;
+    }
+
     if (Platform.isWindows) {
       final exeName = '$binaryName.exe';
       final appDir = File(Platform.resolvedExecutable).parent.path;
