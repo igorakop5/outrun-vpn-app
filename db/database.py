@@ -62,6 +62,7 @@ class Subscription(Base):
     expire_at = Column(DateTime, nullable=False)
     charge_id = Column(String(128), nullable=True)
     is_active = Column(Boolean, default=True)
+    last_notified_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -118,6 +119,11 @@ class Database:
                     await conn.execute(text(f"ALTER TABLE users ADD COLUMN {col_name} {col_def}"))
                 except Exception:
                     pass
+
+            try:
+                await conn.execute(text("ALTER TABLE subscriptions ADD COLUMN last_notified_at DATETIME"))
+            except Exception:
+                pass
 
         # Создаём стартовые промокоды для демонстрации, если таблица пустая
         async with self.session_factory() as session:
