@@ -12,6 +12,7 @@ from bot import main as bot_main
 from bot.support_bot import create_support_router, faq_kb
 
 
+# Блок 1: Вспомогательные фабрики тестовых объектов Telegram (User, CallbackQuery, FSMContext)
 def _fake_user(tg_id: int = 9001, lang: str = "ru", first_name: str = "Tester"):
     return SimpleNamespace(
         id=tg_id,
@@ -44,33 +45,41 @@ def _fake_state():
     )
 
 
+# Блок 2: Проверка структуры инлайн-клавиатур меню, тарифов со скидкой, платформ и FAQ
 def test_keyboards_contain_expected_buttons():
+    print("\n[GUI Бот] Проверяем инлайн-клавиатуры: главное меню, тарифы (-20%), скачивание (Android/Win/macOS), FAQ...")
     kb_trial = bot_main.main_menu_kb("ru", show_trial=True)
     callbacks = [btn.callback_data for row in kb_trial.inline_keyboard for btn in row if btn.callback_data]
     assert {"trial", "buy", "mykeys", "download"}.issubset(set(callbacks))
 
+    # После использования триала кнопка триала должна скрываться
     kb_no_trial = bot_main.main_menu_kb("ru", show_trial=False)
     callbacks_no_trial = [btn.callback_data for row in kb_no_trial.inline_keyboard for btn in row if btn.callback_data]
     assert "trial" not in callbacks_no_trial
 
+    # Проверка расчёта цены со скидкой 20% в клавиатуре тарифов (100 -> 80 Stars)
     kb_plans = bot_main.plans_kb("ru", discount=20)
     plan_texts = [btn.text for row in kb_plans.inline_keyboard for btn in row]
     assert any("80 ⭐ (-20%)" in txt for txt in plan_texts)
 
+    # Проверка наличия всех платформ на клавиатуре скачивания
     dl_kb = bot_main.download_kb("ru")
     dl_texts = [btn.text for row in dl_kb.inline_keyboard for btn in row]
     assert any("Android" in txt for txt in dl_texts)
     assert any("Windows" in txt for txt in dl_texts)
     assert any("macOS" in txt for txt in dl_texts)
 
+    # Отметка активного языка в списке языков и 4 кнопки FAQ поддержки
     lang_kb = bot_main.languages_kb("ru")
     assert any("✅" in btn.text for row in lang_kb.inline_keyboard for btn in row)
-
     assert len(faq_kb().inline_keyboard) == 4
+    print("[GUI Бот] OK: все кнопки и скидочные ценники отображаются корректно")
 
 
+# Блок 3: Сквозное UI-тестирование обработчиков основного бота (старт, языки, триал, оплата Stars, промо, админка)
 @pytest.mark.asyncio
 async def test_gui_full_user_and_admin_flows(db, monkeypatch):
+    print("\n[GUI Бот] Тестируем экраны бота: /start, языки, скачивание, триал, Stars-оплата, промокоды и админку...")
     monkeypatch.setattr(bot_main, "db", db, raising=False)
     monkeypatch.setattr(
         bot_main, "xui", SingBoxClient(public_host="185.228.72.92", mock_mode=True), raising=False
@@ -84,7 +93,7 @@ async def test_gui_full_user_and_admin_flows(db, monkeypatch):
     inviter = _fake_user(9001, "ru", "Admin")
     friend = _fake_user(9002, "en", "Friend")
 
-    # /start для реферера и приглашённого друга
+    # /start для пригласившего и регистрация друга по реферальной ссылке
     msg_start_1 = SimpleNamespace(from_user=inviter, chat=SimpleNamespace(id=9001), text="/start")
     await bot_main.cmd_start(msg_start_1, bot, state)
     assert bot.send_photo.await_count + bot.send_message.await_count >= 1
@@ -93,18 +102,18 @@ async def test_gui_full_user_and_admin_flows(db, monkeypatch):
     await bot_main.cmd_start(msg_start_ref, bot, state)
     assert (await db.get_user(9002)).discount_percent == 15
 
-    # Смена языка и возврат в меню
+    # Переключение языка и возврат в главное меню
     await bot_main.cb_choose_lang(_fake_call(friend, "choose_lang"), bot)
     await bot_main.cb_set_lang(_fake_call(friend, "set_lang:ru"), bot)
     await bot_main.back_main(_fake_call(inviter, "back_main"), bot, state)
 
-    # Скачивание и инструкция
+    # Экран выбора платформы скачивания и инструкция
     call_dl = _fake_call(inviter, "download")
     await bot_main.cb_download(call_dl, bot)
     assert "Android" in call_dl.message.edit_text.call_args.kwargs["text"]
     await bot_main.cb_instruction(_fake_call(inviter, "instruction"), bot)
 
-    # Пустые ключи → триал → повторный триал (alert) → Мои ключи
+    # Пустой список ключей → активация триала → защита от повтора → просмотр «Мои ключи»
     call_empty = _fake_call(inviter, "mykeys")
     await bot_main.cb_mykeys(call_empty, bot)
     call_trial = _fake_call(inviter, "trial")
@@ -119,7 +128,7 @@ async def test_gui_full_user_and_admin_flows(db, monkeypatch):
     await bot_main.cb_mykeys(call_keys, bot)
     assert "vless://" in call_keys.message.edit_text.call_args.kwargs["text"]
 
-    # Тарифы, инвойс, отмена, pre_checkout и успешная оплата (начисляется реферальная награда)
+    # Выбор тарифа, выставление инвойса Stars, отмена, pre_checkout и успешная оплата
     await bot_main.cb_buy(_fake_call(friend, "buy"), bot)
     await bot_main.cb_plan(_fake_call(friend, "plan:1m"), bot)
     assert bot.send_invoice.await_count == 1
@@ -137,7 +146,7 @@ async def test_gui_full_user_and_admin_flows(db, monkeypatch):
     await bot_main.successful_payment(pay_msg, bot)
     assert "vless://" in pay_msg.answer.call_args.args[0]
 
-    # Реферальный экран и промокоды
+    # Реферальный экран и ввод промокодов на дни и на скидку
     await bot_main.cb_referral(_fake_call(inviter, "referral"), bot)
     await bot_main.cb_promo(_fake_call(inviter, "promo"), bot, state)
 
@@ -165,10 +174,13 @@ async def test_gui_full_user_and_admin_flows(db, monkeypatch):
     msg_refund = SimpleNamespace(from_user=inviter, text="/refund 9002 chg_1", answer=AsyncMock())
     await bot_main.cmd_refund(msg_refund, bot)
     bot.refund_star_payment.assert_awaited_once()
+    print("[GUI Бот] OK: все пользовательские и административные экраны отработали без ошибок")
 
 
+# Блок 4: Тестирование интерфейса бота поддержки (@OutrunSupport_BOT) — FAQ и маршрутизация тикетов
 @pytest.mark.asyncio
 async def test_support_bot_faq_and_ticket_routing():
+    print("\n[GUI Поддержка] Тестируем FAQ-кнопки и пересылку тикета админу с ответом клиенту по Reply...")
     router = create_support_router(admin_ids=[9001])
     handlers = {h.callback.__name__: h.callback for obs in (router.message, router.callback_query) for h in obs.handlers}
 
@@ -178,7 +190,7 @@ async def test_support_bot_faq_and_ticket_routing():
     user = _fake_user(8001, "ru", "Client")
     admin = _fake_user(9001, "ru", "Admin")
 
-    # /start и FAQ
+    # Стартовое сообщение и просмотр ответа FAQ по скачиванию
     msg_start = SimpleNamespace(
         from_user=user,
         chat=SimpleNamespace(id=8001),
@@ -192,13 +204,13 @@ async def test_support_bot_faq_and_ticket_routing():
     assert "Android" in call_faq.message.edit_text.call_args.args[0]
     await handlers["cb_faq_back"](_fake_call(user, "faq_back"))
 
-    # Обращение пользователя → тикет админу
+    # Обращение клиента → пересылка администратору с тегом #u8001
     msg_ticket = SimpleNamespace(from_user=user, text="Не открывается сайт", reply_to_message=None, answer=AsyncMock())
     await handlers["handle_messages"](msg_ticket, bot)
     assert "НОВОЕ ОБРАЩЕНИЕ" in bot.send_message.call_args.kwargs["text"]
     assert "принято" in msg_ticket.answer.call_args.args[0]
 
-    # Ответ админа через Reply → клиенту
+    # Ответ администратора через Reply → доставка клиенту
     msg_reply = SimpleNamespace(
         from_user=admin,
         text="Попробуйте переподключиться",
@@ -208,3 +220,4 @@ async def test_support_bot_faq_and_ticket_routing():
     await handlers["handle_messages"](msg_reply, bot)
     assert "Ответ службы поддержки" in bot.send_message.call_args.kwargs["text"]
     assert "отправлен" in msg_reply.reply.call_args.args[0]
+    print("[GUI Поддержка] OK: FAQ и двусторонняя переписка по тикетам работают")

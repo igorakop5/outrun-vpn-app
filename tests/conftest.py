@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest_asyncio
 
+# Блок 1: Добавляем корень проекта в sys.path, чтобы импорты api/bot/db/web работали стабильно
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -15,6 +16,7 @@ if str(ROOT) not in sys.path:
 from db.database import Database
 
 
+# Блок 2: Фикстура изолированной тестовой базы данных SQLite (создаётся заново для каждого теста)
 @pytest_asyncio.fixture
 async def db(tmp_path: Path):
     db_file = tmp_path / "test_outrun.db"
@@ -23,9 +25,11 @@ async def db(tmp_path: Path):
     try:
         yield database
     finally:
+        # Гарантированно закрываем пул соединений после завершения теста
         await database.engine.dispose()
 
 
+# Блок 3: Фикстура временного конфигурационного файла sing-box (VLESS + Reality)
 @pytest_asyncio.fixture
 def singbox_config_path(tmp_path: Path) -> Path:
     cfg = tmp_path / "singbox_config.json"

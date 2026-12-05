@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -20,6 +19,7 @@ from db.database import Database
 from web.admin_panel import create_web_app
 
 
+# Блок 1: Запуск локального aiohttp веб-сервера с тестовой БД SQLite в отдельном потоке
 def _start_web_server(db_path: Path):
     ready = threading.Event()
     info: dict = {}
@@ -47,10 +47,11 @@ def _start_web_server(db_path: Path):
 
     thread = threading.Thread(target=_worker, daemon=True)
     thread.start()
-    assert ready.wait(timeout=10), "Web server failed to start"
+    assert ready.wait(timeout=10), "Веб-сервер не запустился вовремя"
     return info, thread
 
 
+# Блок 2: Инициализация headless-браузера (Google Chrome, при недоступности — Microsoft Edge)
 def _create_browser():
     chrome_opts = ChromeOptions()
     chrome_opts.add_argument("--headless=new")
@@ -66,6 +67,7 @@ def _create_browser():
         return webdriver.Edge(options=edge_opts)
 
 
+# Блок 3: Фикстура жизненного цикла браузера и веб-сервера на время модуля тестов
 @pytest.fixture(scope="module")
 def live_admin_and_browser(tmp_path_factory):
     tmp_dir = tmp_path_factory.mktemp("selenium_web")
@@ -80,8 +82,10 @@ def live_admin_and_browser(tmp_path_factory):
         thread.join(timeout=5)
 
 
+# Блок 4: Selenium-тест отображения статистики из SQLite и ссылок на клиентские дистрибутивы
 def test_selenium_dashboard_stats_and_downloads(live_admin_and_browser):
     url, driver = live_admin_and_browser
+    print(f"\n[SELENIUM] Открываем веб-панель {url}, проверяем статистику SQLite и ссылки скачивания...")
     driver.get(url)
 
     wait = WebDriverWait(driver, 10)
@@ -96,10 +100,13 @@ def test_selenium_dashboard_stats_and_downloads(live_admin_and_browser):
     assert android_href.endswith("OutrunVPN-Android-Universal.apk")
     assert windows_href.endswith("OutrunVPN-Windows-Setup.exe")
     assert macos_href.endswith("OutrunVPN-macOS.zip")
+    print("[SELENIUM] OK: заголовок, счётчик пользователей (1) и 3 ссылки дистрибутивов проверены")
 
 
+# Блок 5: Selenium-тест негативной валидации и позитивного создания промокода через HTML-форму
 def test_selenium_create_promo_positive_and_negative(live_admin_and_browser):
     url, driver = live_admin_and_browser
+    print("\n[SELENIUM] Тестируем форму промокодов: пустой код, скидка 150% и успешное создание SELENIUM15...")
     driver.get(url)
     wait = WebDriverWait(driver, 10)
 
@@ -109,7 +116,7 @@ def test_selenium_create_promo_positive_and_negative(live_admin_and_browser):
     err_box = wait.until(EC.presence_of_element_located((By.ID, "alert-error")))
     assert "Введите код" in err_box.text
 
-    # Негативный сценарий 2: скидка > 100%
+    # Негативный сценарий 2: скидка > 100% (предварительно обновляем страницу для сброса старого алерта)
     driver.get(url)
     wait.until(EC.presence_of_element_located((By.ID, "promo-code"))).send_keys("BADDISC")
     Select(driver.find_element(By.ID, "promo-type")).select_by_value("discount")
@@ -120,8 +127,9 @@ def test_selenium_create_promo_positive_and_negative(live_admin_and_browser):
     err_box2 = wait.until(EC.presence_of_element_located((By.ID, "alert-error")))
     assert "Некорректный диапазон" in err_box2.text
 
-    # Позитивный сценарий: создание нового промокода SELENIUM15
-    code_input = driver.find_element(By.ID, "promo-code")
+    # Позитивный сценарий: создание нового промокода SELENIUM15 (скидка 15%, лимит 50)
+    driver.get(url)
+    code_input = wait.until(EC.presence_of_element_located((By.ID, "promo-code")))
     code_input.clear()
     code_input.send_keys("selenium15")
     Select(driver.find_element(By.ID, "promo-type")).select_by_value("discount")
@@ -139,3 +147,4 @@ def test_selenium_create_promo_positive_and_negative(live_admin_and_browser):
     assert "SELENIUM15" in table_text
     assert "+15%" in table_text
     assert "0 / 50" in table_text
+    print("[SELENIUM] OK: ошибки валидации пойманы, промокод SELENIUM15 сохранён и отобразился в таблице")
